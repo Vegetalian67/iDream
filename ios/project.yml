@@ -8,7 +8,9 @@ options:
 settings:
   base:
     # The app and its JIT helper follow this together (the helper's id sits under the app's).
-    HENGE_BUNDLE_IDENTIFIER: com.henge.app
+    # Keep the Henge-Linux App IDs already registered on the Apple account
+    # (app and .JITHelper) instead of iDream's com.henge.app.
+    HENGE_BUNDLE_IDENTIFIER: com.henge.app.linux
     # The app's entitlements file. Override on the xcodebuild command line (the JIT helper doesn't use it, so a
     # personal team can sign the app with fewer entitlements without touching the helper).
     HENGE_ENTITLEMENTS: Henge/Henge.entitlements
