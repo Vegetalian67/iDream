@@ -99,6 +99,9 @@ void henge_vm_set_display(uint32_t width, uint32_t height);
    identifier (hw.model). The chip goes through the config region; the other two
    are fixed up in the guest's device tree while iBoot runs (host/dt_fixup.c). */
 void henge_vm_set_identity(const char *soc_name, const char *product_name, const char *model_id);
+/* Apple Account compatibility state of the running Mac: 0 not active, 1 active but still waiting
+   for the pinned VMM hook or the early device-tree board identity, 2 both in place. */
+int henge_vm_software_identity_status(void);
 void henge_vm_set_hardware_identity(const char *soc_name, const char *product_name, const char *model_id,
                                     const char *board_id, const char *serial, const char *mac_en0,
                                     const char *mlb);

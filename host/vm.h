@@ -28,6 +28,12 @@ typedef struct HvVmConfig {
     const char *product_name, *model_id, *mlb;
     uint8_t mac_en0[6];
     int has_mac_en0;
+    /* Apple Account compatibility (software identity, from Vegetalian67/Henge): serial, MAC (en0)
+       and mlb above are a persistent synthetic Macmini8,1 identity. Unicast MAC required; MACs for
+       en1/wifi0/bt0 are derived (byte 5 XOR 1/2/3); the guest is answered as not-a-VM for the
+       account/cloud processes on the pinned kernels, and the final device tree's board serial and
+       model are supplied at kernel entry. */
+    int legacy_identity;
     /* JIT memory the host already has (iOS: granted by a debugger), or NULL to map it here. */
     void *jit_rx, *jit_rw;
     size_t jit_bytes;         /* 0: 768 MB */

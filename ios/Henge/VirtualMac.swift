@@ -144,6 +144,10 @@ struct VirtualMac: Identifiable, Codable, Hashable {
     var hardwareSerial: String?
     var hardwareMLB: String?
     var hardwareMacAddress: String?
+    /// Apple Account compatibility (software identity, from Vegetalian67/Henge): a synthetic
+    /// Macmini8,1 serial/board-serial/MAC for one new Mac. Takes precedence over the hardware
+    /// identity fields above when present; see SoftwareIdentity.
+    var softwareIdentity: SoftwareIdentity?
 
     var isExternal: Bool { externalFolderBookmark != nil }
     var adaptsToHost: Bool { autoAdaptToHost ?? isExternal }

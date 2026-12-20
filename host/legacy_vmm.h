@@ -8,17 +8,20 @@
 
 struct HvMachine;
 
-/* Account compatibility (opt-in in liukaixiang817/Henge's codex/icloud-macos15-26-27, on here): the
-   guest's own answer to XNU's `vmm-present` sysctl is changed for the processes that talk to Apple's
-   account, activation and cloud services, and left alone for everything else. The handler is found by
-   its complete instruction shape and the "vmm-present" key string that shape resolves to, and the
-   caller by its process name, so one build answers for every macOS version Henge runs: an update
-   keeps the hook, and a kernel whose handler does not match keeps the truthful answer. Nothing on
-   disk, in the kernel's files, in SIP, in the boot policy or in any Apple private flag changes. */
+/* Account compatibility (from Vegetalian67/Henge's merge/fusion-2026-12, itself from
+   liukaixiang817/Henge's codex/icloud-macos15-26-27): the guest's own answer to XNU's `vmm-present`
+   sysctl is changed for the processes that talk to Apple's account, activation and cloud services,
+   and left alone for everything else. The handler is found by its complete instruction shape and
+   the "vmm-present" key string that shape resolves to, and the caller by its process name. A
+   kernel is hooked only when its exact Darwin version string matches one the identity scheme was
+   validated on (host/legacy_vmm.c), and the measured proc command_t offset of that kernel is used;
+   any other kernel keeps the truthful answer. The same opt-in also supplies the final device tree's
+   board serial and model ("Macmini8,1") at kernel entry, before userspace reads it. Nothing on disk,
+   in the kernel's files, in SIP, in the boot policy or in any Apple private flag changes. */
 
 /* The proc command_t offset measured on the kernels in the field (0x5cc on macOS 15 and 26, 0x5bc on
-   27.2). Only a starting value for callers that do not find their own, such as the tests: a live
-   machine discovers the offset from the process it is looking at. */
+   27.2). A live machine uses the offset of the verified kernel from legacy_vmm.c; this constant is
+   for callers that have no kernel identity, such as the tests. */
 #define HV_LEGACY_PROC_COMM 0x5ccu
 /* How much of the process the scan reads before it gives up on finding the name fields. */
 #define HV_LEGACY_PROC_SCAN 0x1000u
@@ -35,11 +38,12 @@ int hv_legacy_vmm_process(const uint8_t *proc, size_t size, const char **name);
 size_t hv_legacy_vmm_find_offset(const uint8_t *proc, size_t size);
 
 /* The translator calls this at the one instruction the handler's guarded sysctl takes answers from.
-   Returns 1 (and publishes the site) only for the verified handler: its exact instruction shape, or
-   for a reshaped later kernel the answer instruction plus the vmm-present key string. 0 leaves the
-   instruction alone. No kernel version is required. */
-int hv_legacy_vmm_handle(HvCpu *cpu, uint64_t pc);
-/* Installs the hook on a machine, before its CPUs start. */
-void hv_legacy_vmm_configure(struct HvMachine *machine);
+   Returns 1 (and publishes the site and the kernel's measured proc offset) only for a handler whose
+   exact instruction shape, vmm-present key and exact Darwin version string all match the table in
+   legacy_vmm.c. 0 leaves the instruction alone. */
+int hv_legacy_vmm_match_at(HvCpu *cpu, uint64_t pc);
+/* Installs the hook on a machine, before its CPUs start. A valid mlb also arms the early-kernel
+   device-tree pass (model Macmini8,1, MLB). */
+void hv_legacy_vmm_configure(struct HvMachine *machine, const char *mlb);
 
 #endif

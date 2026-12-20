@@ -4,8 +4,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "legacy_dtree.h"
 #include "machine.h"
 #include "mmu.h"
+#include "vm.h"
 
 /* Account compatibility, from liukaixiang817/Henge's codex/icloud-macos15-26-27 (7fbc865). XNU's
    `vmm-present` sysctl handler computes "is this a virtual machine" once per call, in the guarded
@@ -118,21 +120,40 @@ static int names_vmm_present(HvCpu *c, const uint8_t *code, size_t at, uint64_t 
     return read_kernel(c, key, text, sizeof text) && !memcmp(text, "vmm-present", 12);
 }
 
-/* A later kernel may reshape the handler around the answer. Two facts still name it: the answer
-   instruction follows CMP w8, #0, and an ADRP/ADD pair in the same window builds the vmm-present
-   key. Used only when the exact shape above does not match, so a reshaped release keeps the hook. */
-static int relaxed_handler(HvCpu *c, uint64_t va) {
-    uint8_t code[104];
-    if (!read_kernel(c, va, code, sizeof code)) return 0;
-    uint32_t before;
-    memcpy(&before, code + 52, 4);
-    if (before != 0x7100011f) return 0; /* CMP w8, #0 */
-    for (size_t at = 0; at + 8 <= 56; at += 4)
-        if (names_vmm_present(c, code, at, va)) return 1;
-    return 0;
+typedef struct {
+    const char *release, *version;
+    uint64_t version_delta;
+    uint32_t proc_comm;
+} LegacyKernel;
+
+/* Measured from each Apple vma2 restore kernel, including proc_name and the adjacent full-name
+   accessor (proc command_t offset). Matching a common handler alone is insufficient: the offset
+   moves between releases, so only a kernel whose exact version string is listed is hooked. */
+static const LegacyKernel kernels[] = {
+    {"macOS 15.6.1 (24G90)",
+     "Darwin Kernel Version 24.6.0: Mon Jul 14 11:30:18 PDT 2025; root:xnu-11417.140.69~1/RELEASE_ARM64_VMAPPLE",
+     0x138e9c3, 0x5cc},
+    {"macOS 26.6.2 (25G83)",
+     "Darwin Kernel Version 25.6.0: Fri Jul 31 19:16:43 PDT 2026; root:xnu-12377.161.14~5/RELEASE_ARM64_VMAPPLE",
+     0x325715f, 0x5cc},
+    {"macOS 27.2 (26B123)",
+     "Darwin Kernel Version 27.2.0: Wed Oct 14 23:44:09 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_VMAPPLE",
+     0x354895f, 0x5bc}
+};
+
+static const LegacyKernel *verified_kernel(HvCpu *c, uint64_t va) {
+    char observed[128];
+    for (size_t i = 0; i < sizeof kernels / sizeof *kernels; i++) {
+        const LegacyKernel *k = &kernels[i];
+        size_t n = strlen(k->version) + 1;
+        if (va >= k->version_delta && n <= sizeof observed &&
+            read_kernel(c, va - k->version_delta, observed, n) && !memcmp(observed, k->version, n))
+            return k;
+    }
+    return NULL;
 }
 
-int hv_legacy_vmm_handle(HvCpu *cpu, uint64_t pc) {
+int hv_legacy_vmm_match_at(HvCpu *cpu, uint64_t pc) {
     if (!cpu || cpu->el != 1) return 0;
     HvMachine *m = cpu->m;
     /* One handler per boot: once it is found, no other CSET is it, and every re-translation of the
@@ -142,19 +163,79 @@ int hv_legacy_vmm_handle(HvCpu *cpu, uint64_t pc) {
     if (pc >> 40 != 0xfffffe || pc < 56) return 0;
     uint64_t va = pc - 56;
     uint8_t code[104];
-    int strict = read_kernel(cpu, va, code, sizeof code) && hv_legacy_vmm_match(code, sizeof code) &&
-                 names_vmm_present(cpu, code, 28, va);
-    if (!strict && !relaxed_handler(cpu, va)) return 0;
+    if (!read_kernel(cpu, va, code, sizeof code) || !hv_legacy_vmm_match(code, sizeof code) ||
+        !names_vmm_present(cpu, code, 28, va))
+        return 0;
+    const LegacyKernel *kernel = verified_kernel(cpu, va);
+    if (!kernel) return 0;
+    __atomic_store_n(&m->compat_proc_comm, kernel->proc_comm, __ATOMIC_RELEASE);
     if (__atomic_exchange_n(&m->compat_pc, pc, __ATOMIC_ACQ_REL) != pc)
-        fprintf(stderr, "hengevm: account compatibility: the verified VMM answer is in use (handler at %llx)\n",
-                (unsigned long long)pc);
+        fprintf(stderr, "hengevm: software identity compatibility active for %s\n", kernel->release);
     return 1;
 }
 
-void hv_legacy_vmm_configure(HvMachine *m) {
+static char boot_mlb[18];
+
+static int boot_tree(HvVmapple *b, const uint8_t *args, uint8_t **tree, size_t *size) {
+    uint64_t pa;
+    HvLegacyDTFields fields;
+    if (!hv_legacy_dt_boot_args(args, 112, VMAPPLE_MEM, b->ram_size, &pa, size)) return 0;
+    uint8_t *p = b->ram + (pa - VMAPPLE_MEM);
+    if (!hv_legacy_dt_fields(p, *size, &fields)) return 0;
+    *tree = p;
+    return 1;
+}
+
+/* Runs once, on CPU 0's first kernel (EL1) helper entry, before userspace reads the device tree.
+   The board serial and model are written into the final tree iBoot built; the tree is found from
+   the boot-argument pointer in the early kernel's registers, or by the same page-header search as
+   the boot framebuffer. Neighboring kernel objects are never scanned or changed. */
+static void legacy_boot_identity(HvCpu *c) {
+    unsigned expected = 0;
+    if (!__atomic_compare_exchange_n(&c->m->compat_boot_done, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return;
+    HvVmapple *b = hv_vm_board();
+    uint8_t args[112], *tree = NULL;
+    size_t size = 0;
+    for (unsigned i = 0; i < 31 && !tree; i++) {
+        uint64_t at = c->x[i];
+        int have = 0;
+        if (at >= VMAPPLE_MEM && at - VMAPPLE_MEM <= b->ram_size - sizeof args) {
+            memcpy(args, b->ram + (at - VMAPPLE_MEM), sizeof args);
+            have = 1;
+        } else if (at >> 40 == 0xfffffe) {
+            have = read_kernel(c, at, args, sizeof args);
+        }
+        if (have && !boot_tree(b, args, &tree, &size)) tree = NULL;
+    }
+    if (!tree) {
+        uint64_t limit = b->ram_size < (1ull << 30) ? b->ram_size : (1ull << 30);
+        for (uint64_t at = 0; at + sizeof args <= limit; at += 0x4000) {
+            uint8_t *candidate = NULL;
+            size_t candidate_size = 0;
+            if (!boot_tree(b, b->ram + at, &candidate, &candidate_size)) continue;
+            if (tree && tree != candidate) {
+                tree = NULL;
+                break; /* ambiguous copies */
+            }
+            tree = candidate;
+            size = candidate_size;
+        }
+    }
+    int applied = tree && hv_legacy_dt_apply(tree, size, boot_mlb, "Macmini8,1");
+    __atomic_store_n(&c->m->compat_boot_done, applied ? 2 : 3, __ATOMIC_RELEASE);
+    fprintf(stderr, "hengevm: experimental board identity: %s at early kernel helper\n",
+            applied ? "device-tree fields supplied" : "no verified writable device tree");
+}
+
+void hv_legacy_vmm_configure(HvMachine *m, const char *mlb) {
     if (!m) return;
     scope_count = 0;
     __atomic_store_n(&m->compat_proc_comm, 0, __ATOMIC_RELEASE);
-    m->compat_match = hv_legacy_vmm_handle;
+    m->compat_match = hv_legacy_vmm_match_at;
     m->compat_apply = legacy_apply;
+    if (mlb && hv_legacy_mlb_valid(mlb)) {
+        snprintf(boot_mlb, sizeof boot_mlb, "%s", mlb);
+        m->compat_boot = legacy_boot_identity;
+    }
 }

@@ -357,6 +357,9 @@ static uint32_t helper(HvCpu *cpu, const HvHelperInfo *info_in) {
     HvHelperInfo info_copy = *info_in;
     info_copy.op &= 0xff; /* the rest: hv_helper_thunk's refill flags */
     const HvHelperInfo *info = &info_copy;
+    if (cpu->el == 1 && cpu->index == 0 && info->pc >> 40 == 0xfffffe && cpu->m->compat_boot &&
+        !__atomic_load_n(&cpu->m->compat_boot_done, __ATOMIC_ACQUIRE))
+        cpu->m->compat_boot(cpu);
     if (info->op < 12 && cpu->m->stats_interval) cpu->m->stats.helper[info->op]++;
     if (cpu->m->stats_interval && (info->op == HV_OP_MRS || info->op == HV_OP_MSR || info->op == HV_OP_SYS))
         reg_hist[(info->insn >> 5) & 0xffff] += info->op == HV_OP_MRS ? 1 : 1ull << 32;

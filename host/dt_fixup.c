@@ -214,6 +214,7 @@ static const char *board_for_model(const char *model, char *board_up, size_t up_
     else if (model && !strcmp(model, "Mac17,5")) board = "J714cAP";
     else if (model && !strcmp(model, "Mac13,1")) board = "J375cAP";
     else if (model && !strcmp(model, "Macmini9,1")) board = "J274AP";
+    else if (model && !strcmp(model, "Macmini8,1")) board = "J137AP";
     else if (model && !strcmp(model, "iMac21,1")) board = "J456AP";
     if (board_up && up_sz) {
         size_t i = 0;

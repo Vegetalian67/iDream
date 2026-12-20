@@ -24,6 +24,7 @@
 #include "audio_mac.h"
 #include "dispatch.h"
 #include "dt_fixup.h"
+#include "legacy_dtree.h"
 #include "legacy_vmm.h"
 #include "platform.h"
 #include "net_slirp.h"
@@ -263,6 +264,9 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         primary_started = 0;
     }
     if (!c->rom || !c->disk || !c->aux) return fail(err, errlen, "The ROM, disk and auxiliary storage are all needed.");
+    if (c->legacy_identity && (!c->serial || !*c->serial || !c->has_mac_en0 || (c->mac_en0[0] & 1) ||
+                               !c->mlb || !hv_legacy_mlb_valid(c->mlb)))
+        return fail(err, errlen, "Software identity compatibility needs a persistent serial, unicast MAC address and board serial.");
     machine_created = 1;
     struct sigaction ill = {.sa_flags = SA_SIGINFO | SA_ONSTACK};
     ill.sa_sigaction = on_ill;
@@ -289,23 +293,34 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     else hv_platform_mac_from_ecid(c->ecid, mac);
     HvPlatformId id;
     hv_platform_from_ecid(&id, c->ecid, mac, c->serial);
-    if (c->model && *c->model) hv_platform_model(&id, c->model);
-    if (c->product_name && *c->product_name)
-        snprintf(id.product_name, sizeof id.product_name, "%s", c->product_name);
-    if (c->soc_name && *c->soc_name)
-        snprintf(id.soc_name, sizeof id.soc_name, "%s", c->soc_name);
-    if (c->mlb && hv_platform_mlb_valid(c->mlb) && strncmp(c->mlb, id.serial, 5) == 0)
+    if (c->legacy_identity) {
+        /* The validated software identity: Macmini8,1 with its own 12-character serial and the
+           17-character KXPG board serial the picker made (the board serial no longer follows the
+           serial's prefix). The board serial and model are also supplied to the final device tree
+           at kernel entry (host/legacy_vmm.c); this keeps the config region and early tree in step. */
+        snprintf(id.model, sizeof id.model, "Macmini8,1");
+        snprintf(id.product_name, sizeof id.product_name, "Mac mini");
+        snprintf(id.soc_name, sizeof id.soc_name, "Apple M1 (Virtual)");
         snprintf(id.mlb, sizeof id.mlb, "%s", c->mlb);
+    } else {
+        if (c->model && *c->model) hv_platform_model(&id, c->model);
+        if (c->product_name && *c->product_name)
+            snprintf(id.product_name, sizeof id.product_name, "%s", c->product_name);
+        if (c->soc_name && *c->soc_name)
+            snprintf(id.soc_name, sizeof id.soc_name, "%s", c->soc_name);
+        if (c->mlb && hv_platform_mlb_valid(c->mlb) && strncmp(c->mlb, id.serial, 5) == 0)
+            snprintf(id.mlb, sizeof id.mlb, "%s", c->mlb);
+    }
     HvCfgParams cfg = {.nr_cpus = (uint32_t)ncpus, .ecid = c->ecid, .seed = c->seed,
                        .serial = id.serial, .model = id.model, .soc_name = id.soc_name, .mlb = id.mlb};
     memcpy(cfg.mac_en0, mac, 6);
     if (c->has_mac_en0) {
         memcpy(cfg.mac_en1, mac, 6);
-        cfg.mac_en1[5] = (uint8_t)(mac[5] + 1);
+        cfg.mac_en1[5] = (uint8_t)(c->legacy_identity ? (mac[5] ^ 1) : (mac[5] + 1));
         memcpy(cfg.mac_wifi0, mac, 6);
-        cfg.mac_wifi0[5] = (uint8_t)(mac[5] + 2);
+        cfg.mac_wifi0[5] = (uint8_t)(c->legacy_identity ? (mac[5] ^ 2) : (mac[5] + 2));
         memcpy(cfg.mac_bt0, mac, 6);
-        cfg.mac_bt0[5] = (uint8_t)(mac[5] + 3);
+        cfg.mac_bt0[5] = (uint8_t)(c->legacy_identity ? (mac[5] ^ 3) : (mac[5] + 3));
     }
     if (c->installer) cfg.run_installer1 = cfg.run_installer2 = 1;
     if (getenv("HV_RUN_INSTALLER")) { /* experiment: "a,b" for the two installer words */
@@ -317,7 +332,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         return fail(err, errlen, "Cannot build the machine (not enough memory for the guest's RAM?).");
     if (hv_vmapple_load_rom(&board, c->rom) != 0) return fail(err, errlen, "Cannot read the ROM (AVPBooter.vmapple2.bin).");
     hv_vmapple_reset_cpu(&board);
-    hv_legacy_vmm_configure(&m);
+    hv_legacy_vmm_configure(&m, c->legacy_identity ? c->mlb : NULL);
     hv_dt_fixup_set_identity(c->installer ? NULL : &id);
     dt_fixup_on = !c->installer && hv_dt_fixup_start(board.ram, board.ram_size, VMAPPLE_MEM,
                                                      c->product_name && *c->product_name ? c->product_name : id.product_name,

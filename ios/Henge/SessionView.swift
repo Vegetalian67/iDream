@@ -938,30 +938,52 @@ struct SessionView: View {
         }
         HengeLog.log("session", "screen \(liveMac.screen.width)x\(liveMac.screen.height) retina \(liveMac.isRetina)")
         var configuredMac = liveMac
-        if configuredMac.ensureHardwareIdentity() {
-            Machines.shared.update(configuredMac)
-            runningMac = configuredMac
+        if let software = configuredMac.softwareIdentity {
+            // Apple Account compatibility: every boot (and install) hands the engine this Mac's
+            // persistent synthetic Macmini8,1 identity through the environment; the picked
+            // hardware identity is not used for it.
+            guard SoftwareIdentity.prepare(software) else {
+                error = "This Mac's software identity is invalid."
+                return
+            }
+            henge_vm_set_identity(nil, nil, nil)
+            HengeLog.log(
+                "session",
+                "Apple Account compatibility: \(software.model) software identity, SN \(software.serial), MLB \(software.mlb), MAC \(software.mac)"
+            )
+        } else {
+            _ = SoftwareIdentity.prepare(nil) // a previous software-identity session must not leak
+            if configuredMac.ensureHardwareIdentity() {
+                Machines.shared.update(configuredMac)
+                runningMac = configuredMac
+            }
+            henge_vm_set_hardware_identity(
+                configuredMac.resolvedChipName,
+                configuredMac.resolvedProductName,
+                configuredMac.resolvedModelID,
+                configuredMac.resolvedBoardID,
+                configuredMac.resolvedSerial,
+                configuredMac.resolvedMacAddress,
+                configuredMac.resolvedMLB
+            )
+            HengeLog.log(
+                "session",
+                "Hardware identity: \(configuredMac.resolvedProductName) (\(configuredMac.resolvedModelID), \(configuredMac.resolvedBoardID), \(configuredMac.resolvedChipName)), SN \(configuredMac.resolvedSerial), MLB \(configuredMac.resolvedMLB), MAC \(configuredMac.resolvedMacAddress)"
+            )
         }
-        henge_vm_set_hardware_identity(
-            configuredMac.resolvedChipName,
-            configuredMac.resolvedProductName,
-            configuredMac.resolvedModelID,
-            configuredMac.resolvedBoardID,
-            configuredMac.resolvedSerial,
-            configuredMac.resolvedMacAddress,
-            configuredMac.resolvedMLB
-        )
-        HengeLog.log(
-            "session",
-            "Hardware identity: \(configuredMac.resolvedProductName) (\(configuredMac.resolvedModelID), \(configuredMac.resolvedBoardID), \(configuredMac.resolvedChipName)), SN \(configuredMac.resolvedSerial), MLB \(configuredMac.resolvedMLB), MAC \(configuredMac.resolvedMacAddress)"
-        )
         let activeCPUs = configuredMac.effectiveCPUs
         if activeCPUs != configuredMac.configuredCPUs {
             HengeLog.log("session", "adaptive CPU count: \(activeCPUs) of configured \(configuredMac.configuredCPUs) for host")
         }
         let hasSnapshot: Bool
-        do { hasSnapshot = try InstantResume.snapshotExists(for: configuredMac) }
-        catch {
+        do {
+            // Instant Resume is never used for a software-identity Mac (cold boot only).
+            if configuredMac.softwareIdentity != nil {
+                hasSnapshot = false
+            } else {
+                hasSnapshot = try InstantResume.snapshotExists(for: configuredMac)
+            }
+        } catch {
             self.error = L10n.format("Could not verify snapshot, VM not started: %@", error.localizedDescription)
             return
         }

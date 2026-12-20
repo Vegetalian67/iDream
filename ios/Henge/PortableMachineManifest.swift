@@ -20,6 +20,7 @@ struct PortableMachineManifest: Codable {
     var hardwareSerial: String?
     var hardwareMLB: String?
     var hardwareMacAddress: String?
+    var softwareIdentity: SoftwareIdentity?
 
     var hasValidRAM: Bool { ramMB.map(GuestRAMBudget.isValidPortableRAMMB) ?? true }
 }

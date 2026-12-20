@@ -249,6 +249,10 @@ typedef struct HvMachine {
     void (*compat_apply)(HvCpu *cpu);
     uint64_t compat_pc;
     uint32_t compat_proc_comm;
+    /* Early-kernel pass (software identity, from the Apple Account compatibility patch): supplies the
+       board serial and model in the final device tree before userspace reads it. */
+    void (*compat_boot)(HvCpu *cpu);
+    uint32_t compat_boot_done; /* 0 not run, 2 identity supplied, 3 no verified writable tree */
 
     uint64_t stop_pc;    /* tests: leave the dispatcher when pc reaches this */
     void (*stop_hook)(HvCpu *cpu); /* debugging: call this there instead of leaving */

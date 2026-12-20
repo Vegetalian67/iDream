@@ -20,6 +20,7 @@ struct InstallView: View {
     @State private var name = "Mac"
     @State private var ramMB = Device.adaptiveGuestRAMMB
     @State private var deleteAfter = ExternalInstallStorage.shared.mode.needsExternalDrive
+    @State private var softwareCompatibility = false
     @State private var refresh = 0 // redraws the list when a download is deleted
     @State private var details = false
     @State private var stageStarted = Date()
@@ -424,15 +425,34 @@ struct InstallView: View {
             .padding(.horizontal, 17)
             .padding(.vertical, 10)
             Rectangle().fill(Desk.hairline).frame(height: 0.5)
+            if release.supportsSoftwareCompatibility {
+                Toggle("Apple Account compatibility (experimental)", isOn: $softwareCompatibility)
+                    .font(.system(size: 16))
+                    .padding(.horizontal, 17)
+                    .padding(.vertical, 10)
+                if softwareCompatibility {
+                    Text("Requires a new Mac running \(release.name). Creates and saves its own software identity (Macmini8,1 serial, board serial and MAC) for Apple Account sign-in. iMessage and FaceTime depend on account activation and are not guaranteed. Instant Resume is unavailable for this Mac.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Desk.dim)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 17)
+                        .padding(.bottom, 10)
+                }
+                Rectangle().fill(Desk.hairline).frame(height: 0.5)
+            }
             Toggle(extStorage.mode.needsExternalDrive ? L10n.text("Clean up temp installer files after install") : L10n.text("Delete downloaded image after install"), isOn: $deleteAfter)
                 .font(.system(size: 16))
                 .padding(.horizontal, 17)
                 .padding(.vertical, 10)
         }
         .deskCard()
+        .onChange(of: release.id) { _ in
+            if !release.supportsSoftwareCompatibility { softwareCompatibility = false }
+        }
 
         Button(Installer.haveImage(release) ? L10n.text("Install Now") : L10n.text("Download & Install")) {
-            installer.start(release, name: name.isEmpty ? "Mac" : name, ramMB: ramMB, cpus: clampedCPUs, diskGB: clampedDiskGB, keepImage: !deleteAfter)
+            installer.start(release, name: name.isEmpty ? "Mac" : name, ramMB: ramMB, cpus: clampedCPUs, diskGB: clampedDiskGB, keepImage: !deleteAfter,
+                            softwareCompatibility: softwareCompatibility && release.supportsSoftwareCompatibility)
         }
         .buttonStyle(DeskButtonStyle(enabled: canInstall))
         .disabled(!canInstall)

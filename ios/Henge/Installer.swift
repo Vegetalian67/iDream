@@ -37,6 +37,10 @@ struct MacOSRelease: Identifiable, Hashable {
                      bytes: 24_500 << 20, note: "Latest macOS 27.3 release with Apple ID , iCloud & native touch support iCloud support. Best suited for iPad Pro."),
     ]
 
+    /// Apple Account compatibility (software identity) has been validated on these exact builds;
+    /// other releases use the ordinary hardware identity path.
+    var supportsSoftwareCompatibility: Bool { ["24G90", "25G83", "26B123"].contains(id) }
+
     /// Selected in the Install tab when nothing is downloaded yet: primary tested build.
     static let recommended = all.first { $0.id == "26C62" } ?? all.first { $0.id == "26B123" } ?? all[0]
 }
@@ -200,7 +204,8 @@ final class Installer: NSObject, ObservableObject {
         }
     }
 
-    func start(_ release: MacOSRelease, name: String, ramMB: Int, cpus: Int, diskGB: Int = 64, keepImage: Bool) {
+    func start(_ release: MacOSRelease, name: String, ramMB: Int, cpus: Int, diskGB: Int = 64, keepImage: Bool,
+               softwareCompatibility: Bool = false) {
         guard !busy else { return }
         let safeDiskGB = min(max(64, diskGB), 512)
         phase = .checking
@@ -245,7 +250,9 @@ final class Installer: NSObject, ObservableObject {
                 HengeLog.log("install", "boot ROM ready (mode=\(mode.rawValue))")
                 let ipsw = try await download(release, directory: imageDirectory, validating: installDriveTarget)
                 phase = .preparing
-                var mac = try await prepare(name: name, ramMB: ramMB, cpus: cpus, diskGB: safeDiskGB, rom: rom, onExternal: vmOnExternal)
+                var mac = try await prepare(name: name, ramMB: ramMB, cpus: cpus, diskGB: safeDiskGB, rom: rom,
+                                            onExternal: vmOnExternal,
+                                            softwareCompatibility: softwareCompatibility && release.supportsSoftwareCompatibility)
                 mac.osName = release.name
                 made = mac
                 machineDriveTarget = mac.isExternal ? ExternalDriveRegistry.shared.driveTarget(for: mac.id) : nil
@@ -425,20 +432,23 @@ final class Installer: NSObject, ObservableObject {
 
     // MARK: The new machine
 
-    private func prepare(name: String, ramMB: Int, cpus: Int, diskGB: Int = 64, rom: URL, onExternal: Bool) async throws -> VirtualMac {
+    private func prepare(name: String, ramMB: Int, cpus: Int, diskGB: Int = 64, rom: URL, onExternal: Bool,
+                         softwareCompatibility: Bool = false) async throws -> VirtualMac {
         // A new machine identity, as VZMacMachineIdentifier makes one: a random ECID.
         let ecid = UInt64.random(in: 1 << 40 ..< 1 << 62)
         let safeDiskGB = min(max(64, diskGB), 512)
         let diskBytes = Int64(safeDiskGB) << 30
+        let identity = softwareCompatibility ? SoftwareIdentity.make() : nil
         var mac = VirtualMac(
             name: name,
             ecid: ecid,
             seed: 0,
             ramMB: ramMB,
             diskBytes: diskBytes,
-            reportHostIdentity: true,
+            reportHostIdentity: identity == nil,
             autoAdaptToHost: false,
-            cpuCount: cpus
+            cpuCount: cpus,
+            softwareIdentity: identity
         )
         if onExternal {
             guard let bookmark = ExternalInstallStorage.shared.bookmarkData else {
@@ -505,6 +515,7 @@ final class Installer: NSObject, ObservableObject {
     private func install(_ mac: VirtualMac, ipsw: URL, cpus: Int, externalStagingRoot: URL?,
                          validating driveTarget: ExternalDriveTarget?) async throws {
         guard JITBootstrap.ready else { throw message("Enable JIT first: the installer requires JIT to run the macOS recovery environment.") }
+        guard SoftwareIdentity.prepare(mac.softwareIdentity) else { throw message("This Mac's software identity is invalid.") }
         // The temporary restore environment needs 2 GB; the installed Mac keeps its selected RAM.
         var restoring = mac
         restoring.autoAdaptToHost = false

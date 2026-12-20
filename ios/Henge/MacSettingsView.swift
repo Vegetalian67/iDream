@@ -386,6 +386,28 @@ struct MacSettingsView: View {
                 .padding(17)
                 .deskCard()
 
+                DeskHeading("Apple Account")
+                VStack(alignment: .leading, spacing: 8) {
+                    if let identity = mac.softwareIdentity {
+                        Text(identity.serial).font(.system(size: 15, design: .monospaced))
+                        Text("\(identity.mlb)  ·  \(identity.mac)")
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(Desk.dim)
+                        Text("This Mac keeps its own software identity (Macmini8,1) for Apple Account sign-in. iMessage and FaceTime are not supported yet, and Instant Resume is unavailable. Applies the next time this Mac starts cold.")
+                            .font(.system(size: 13)).foregroundStyle(Desk.dim)
+                    } else {
+                        Text("Adds the software identity (serial, board serial and MAC) macOS needs to sign in to an Apple Account. Experimental: it is applied the next time this Mac starts cold; if macOS still refuses, install the release again with compatibility on.")
+                            .font(.system(size: 13)).foregroundStyle(Desk.dim)
+                        Button("Add a software identity") {
+                            mac.softwareIdentity = SoftwareIdentity.make()
+                            save()
+                        }
+                        .disabled(hardwareLocked)
+                    }
+                }
+                .padding(17)
+                .deskCard()
+
                 if true {
                     DeskHeading(L10n.text("Camera"))
                     VStack(alignment: .leading, spacing: 10) {

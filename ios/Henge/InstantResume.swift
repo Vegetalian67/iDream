@@ -30,6 +30,7 @@ enum InstantResume {
 
     /// A whole saved Mac for these settings, and when it was saved.
     static func saved(for mac: VirtualMac, ramMB: UInt64, cpus: Int) -> Date? {
+        guard mac.softwareIdentity == nil else { return nil }
         var at: Int64 = 0
         guard henge_vm_saved_ok(file(for: mac).path, ident(for: mac, ramMB: ramMB, cpus: cpus), nil, &at) == 0 else { return nil }
         return Date(timeIntervalSince1970: TimeInterval(at))
@@ -37,7 +38,7 @@ enum InstantResume {
 
     /// Whether a file is there at all (the Home screen's hint; the start checks it properly).
     static func hasSave(for mac: VirtualMac) -> Bool {
-        guard mac.isAvailable else { return false }
+        guard mac.softwareIdentity == nil, mac.isAvailable else { return false }
         return FileManager.default.fileExists(atPath: file(for: mac).path)
     }
 
@@ -101,7 +102,7 @@ enum InstantResume {
 
     /// Henge is in the background: write the paused Mac out, in case iOS closes Henge. It stays paused.
     static func suspend(_ mac: VirtualMac, ramMB: UInt64, cpus: Int) {
-        guard enabled, mac.isAvailable, henge_vm_state() == 1 || henge_vm_state() == 4 else { return }
+        guard mac.softwareIdentity == nil, enabled, mac.isAvailable, henge_vm_state() == 1 || henge_vm_state() == 4 else { return }
         let path = file(for: mac).path, id = ident(for: mac, ramMB: ramMB, cpus: cpus)
         let generation = henge_vm_generation()
         var task = UIBackgroundTaskIdentifier.invalid

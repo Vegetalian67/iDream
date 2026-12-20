@@ -140,7 +140,8 @@ final class Machines: ObservableObject {
             hardwareChipName: mac.hardwareChipName,
             hardwareSerial: mac.hardwareSerial,
             hardwareMLB: mac.hardwareMLB,
-            hardwareMacAddress: mac.hardwareMacAddress
+            hardwareMacAddress: mac.hardwareMacAddress,
+            softwareIdentity: mac.softwareIdentity
         )
         if let data = try? JSONEncoder().encode(info) {
             try? data.write(to: dir.appendingPathComponent("machine.json"), options: .atomic)
@@ -177,7 +178,7 @@ final class Machines: ObservableObject {
                 guard Self.isValidPortableFolder(item),
                       let data = try? Data(contentsOf: item.appendingPathComponent("machine.json")),
                       let info = try? JSONDecoder().decode(MachineFile.self, from: data),
-                      info.hasValidRAM else {
+                      info.hasValidRAM, info.softwareIdentity?.isValid != false else {
                     HengeLog.log("machines", "preserving installed machine \(id): its files or RAM configuration could not be validated")
                     continue
                 }
@@ -193,7 +194,8 @@ final class Machines: ObservableObject {
                                      hardwareChipName: info.hardwareChipName,
                                      hardwareSerial: info.hardwareSerial,
                                      hardwareMLB: info.hardwareMLB,
-                                     hardwareMacAddress: info.hardwareMacAddress)
+                                     hardwareMacAddress: info.hardwareMacAddress,
+                                     softwareIdentity: info.softwareIdentity)
                 _ = mac.ensureHardwareIdentity()
                 let os = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 mac.osName = os.isEmpty ? nil : os
@@ -308,6 +310,7 @@ final class Machines: ObservableObject {
             let data = try Data(contentsOf: folder.appendingPathComponent("machine.json"))
             let info = try JSONDecoder().decode(MachineFile.self, from: data)
             guard info.hasValidRAM else { throw message("Invalid RAM configuration in machine.json; must be between 1024 and 16384 MB.") }
+            guard info.softwareIdentity?.isValid != false else { throw message("This Mac's software identity is invalid.") }
             var mac = VirtualMac(name: info.name ?? folder.lastPathComponent, ecid: info.ecid, seed: info.seed ?? 0,
                                  ramMB: info.ramMB ?? 2048, diskBytes: 0, cpuCount: info.cpuCount,
                                  hardwareProductName: info.hardwareProductName,
@@ -316,7 +319,8 @@ final class Machines: ObservableObject {
                                  hardwareChipName: info.hardwareChipName,
                                  hardwareSerial: info.hardwareSerial,
                                  hardwareMLB: info.hardwareMLB,
-                                 hardwareMacAddress: info.hardwareMacAddress)
+                                 hardwareMacAddress: info.hardwareMacAddress,
+                                 softwareIdentity: info.softwareIdentity)
             _ = mac.ensureHardwareIdentity()
             importing = mac.name
             unpacked = 0
@@ -1376,6 +1380,7 @@ final class Machines: ObservableObject {
             if let v = info.hardwareSerial { all[idx].hardwareSerial = v }
             if let v = info.hardwareMLB { all[idx].hardwareMLB = v }
             if let v = info.hardwareMacAddress { all[idx].hardwareMacAddress = v }
+            if let v = info.softwareIdentity, v.isValid { all[idx].softwareIdentity = v }
             _ = all[idx].ensureHardwareIdentity()
             if let remoteUsed = info.lastUsed {
                 if let localUsed = all[idx].lastUsed {
@@ -1409,7 +1414,8 @@ final class Machines: ObservableObject {
             hardwareChipName: info.hardwareChipName,
             hardwareSerial: info.hardwareSerial,
             hardwareMLB: info.hardwareMLB,
-            hardwareMacAddress: info.hardwareMacAddress
+            hardwareMacAddress: info.hardwareMacAddress,
+            softwareIdentity: info.softwareIdentity
         )
         _ = mac.ensureHardwareIdentity()
         (mac.screenWidth, mac.screenHeight) = Device.fittingScreen

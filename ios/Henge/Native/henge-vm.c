@@ -21,7 +21,9 @@
 #include "snapshot.h"
 #include "audio_mac.h"
 #include "xhci.h"
+#include "legacy_dtree.h"
 
+#include <ctype.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
@@ -77,6 +79,59 @@ void henge_vm_set_hardware_identity(const char *soc_name, const char *product_na
             identity_has_mac = 1;
         }
     }
+}
+
+/* Apple Account compatibility (software identity, from Vegetalian67/Henge): the Swift side
+   (SoftwareIdentity.prepare) puts the persistent synthetic Macmini8,1 identity into the
+   environment before each install and boot. It takes over serial, en0 MAC and board serial and
+   enables the engine's legacy identity (pinned-kernel VMM hook + early device-tree pass). */
+static int software_config(HvVmConfig *config, char *err, size_t errlen) {
+    const char *mode = getenv("HV_SOFTWARE_IDENTITY");
+    if (!mode || strcmp(mode, "1")) return 0;
+    const char *mac = getenv("HV_SOFTWARE_MAC"), *serial = getenv("HV_SOFTWARE_SERIAL");
+    const char *mlb = getenv("HV_SOFTWARE_MLB");
+    if (!mac || strlen(mac) != 17 || !serial || strlen(serial) != 12 ||
+        strspn(serial, "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ") != 12 || !hv_legacy_mlb_valid(mlb))
+        goto invalid;
+    uint8_t bytes[6];
+    for (int i = 0; i < 6; i++) {
+        unsigned value;
+        if (!isxdigit((unsigned char)mac[3 * i]) || !isxdigit((unsigned char)mac[3 * i + 1]) ||
+            (i < 5 && mac[3 * i + 2] != ':') || sscanf(mac + 3 * i, "%2x", &value) != 1)
+            goto invalid;
+        bytes[i] = (uint8_t)value;
+    }
+    /* Existing v1 profiles use an LAA; v2 uses the public OUI of the verified diagnostic path.
+       The per-machine suffix still comes from its manifest. */
+    if ((bytes[0] & 3) != 2 && !(bytes[0] == 0 && bytes[1] == 0x16 && bytes[2] == 0xcb)) goto invalid;
+    config->serial = serial;
+    config->mlb = mlb;
+    memcpy(config->mac_en0, bytes, 6);
+    config->has_mac_en0 = 1;
+    config->legacy_identity = 1;
+    /* The software identity is the whole identity: no picker/model overrides. */
+    config->model = NULL;
+    config->product_name = NULL;
+    config->model_id = NULL;
+    config->soc_name = NULL;
+    return 0;
+invalid:
+    snprintf(err, errlen, "This Mac's software identity is invalid.");
+    return -1;
+}
+
+int henge_vm_software_identity_status(void) {
+    if (state != 1 && state != 4) return 0;
+    pthread_rwlock_rdlock(&api_lock);
+    if (state != 1 && state != 4) {
+        pthread_rwlock_unlock(&api_lock);
+        return 0;
+    }
+    HvMachine *m = hv_vm_machine();
+    int board_ready = !m->compat_boot || __atomic_load_n(&m->compat_boot_done, __ATOMIC_ACQUIRE) == 2;
+    int status = m->compat_match ? (board_ready && __atomic_load_n(&m->compat_pc, __ATOMIC_ACQUIRE) ? 2 : 1) : 0;
+    pthread_rwlock_unlock(&api_lock);
+    return status;
 }
 
 static void on_exit(int reason, int sync_failed) {
@@ -243,6 +298,7 @@ static int boot_or_resume(const char *rom, const char *disk, const char *aux, ui
                     .has_mac_en0 = identity_has_mac,
                     .jit_rx = jit->rx_addr, .jit_rw = jit->rw_addr, .jit_bytes = jit->size};
     if (identity_has_mac) memcpy(c.mac_en0, identity_mac, 6);
+    if (software_config(&c, err, errlen)) return failed_start();
     if (recovery_boot) {
         setenv("HV_CFG_POKE", "0x2c=0", 1);
     } else {
@@ -288,6 +344,7 @@ int henge_vm_install(const char *rom, const char *disk, const char *aux, uint64_
     }
     HvVmConfig c = {.rom = rom, .disk = disk, .aux = aux, .ecid = ecid, .ram_mb = ram_mb, .ncpus = cpus, .log = 1,
                     .installer = 1, .no_sound = 1, .jit_rx = jit->rx_addr, .jit_rw = jit->rw_addr, .jit_bytes = jit->size};
+    if (software_config(&c, err, errlen)) return failed_start();
     fprintf(stderr, "henge: installing %s with %d CPUs, %llu MB RAM\n", ipsw, cpus, (unsigned long long)ram_mb);
     if (hv_vm_create(&c, err, errlen) != 0) return failed_start();
     install_step = 0;
