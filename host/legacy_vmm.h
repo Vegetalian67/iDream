@@ -28,7 +28,8 @@ struct HvMachine;
 
 /* 1 if the 26 instructions at code are the verified vmm-present sysctl handler (legacy_vmm_policy.c). */
 int hv_legacy_vmm_match(const uint8_t *code, size_t size);
-/* The process name at off, "command" and full name agreeing. Any offset that fits is accepted. */
+/* The process name at off, "command" and full name agreeing. Only the measured layouts
+   (0x5cc, 0x5bc) are accepted. */
 int hv_legacy_vmm_process_name_at(const uint8_t *proc, size_t size, size_t off, char name[33]);
 /* The name if that process is one the policy routes, and the list's own spelling of it. */
 int hv_legacy_vmm_process_at(const uint8_t *proc, size_t size, size_t comm, const char **name);

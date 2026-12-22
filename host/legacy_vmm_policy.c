@@ -28,12 +28,13 @@ int hv_legacy_vmm_match(const uint8_t *code, size_t size) {
     return 1;
 }
 
-/* proc's adjacent command_t[17] and proc_name_t[33] fields at off. The offset differs between kernels
-   (0x5cc on macOS 15 and 26, 0x5bc on 27.2, and anything on the next release), so it is not checked
-   against a table: the pair itself is checked, and only a name the policy routes is accepted.
-   Unknown layouts and processes are refused, and the caller keeps the truthful answer. */
+/* proc's adjacent command_t[17] and proc_name_t[33] fields at off. Only the measured layouts
+   (0x5cc on macOS 15 and 26, 0x5bc on 27.2) are accepted: the pair itself is checked, and only
+   a name the policy routes is accepted. Unknown layouts and processes are refused, and the
+   caller keeps the truthful answer. */
 int hv_legacy_vmm_process_name_at(const uint8_t *proc, size_t size, size_t off, char name[33]) {
-    if (!proc || !name || off < 1 || off > size || size - off < 17u + 33u) return 0;
+    if (off != 0x5ccu && off != 0x5bcu) return 0; /* measured layouts only */
+    if (!proc || !name || size < off + 17u + 33u) return 0;
     const uint8_t *full = proc + off + 17, *end = memchr(full, 0, 33);
     if (!end || end == full) return 0;
     size_t n = (size_t)(end - full), short_n = n < 16 ? n : 16;
@@ -57,16 +58,15 @@ int hv_legacy_vmm_process_at(const uint8_t *proc, size_t size, size_t off, const
     static const char *const names[] = {"sysctl", "henge-adi-probe", "akd", "adid",
         "accountsd", "appleaccountd", "amsaccountsd", "storeaccountd", "System Settings",
         "AppleIDSettings", "AKFollowUpExtension", "AAUIFollowUpExtension",
-        "AAUIFollowUpExtension_macOS", "iCloudNotificationAgent", "AppSSODaemon",
         "AuthenticationServicesAgent", "identityservicesd", "apsd",
         /* Purchase and device-activation helpers also choose an identity route. */
         "App Store", "appstoreagent", "storekitd", "storedownloadd", "storeassetd",
         "storeuid", "commerce", "mobileactivationd", "fairplaydeviceidentityd",
         "Messages", "FaceTime", "imagent", "IMDPersistenceAgent", "imtransferagent",
-        /* Cloud data, Find My, and encrypted-account services. */
+        /* Cloud data and encrypted-account services. Display, Bluetooth,
+           kernel and software-update callers retain the virtual-device path. */
         "cloudd", "bird", "CloudKeychainProxy", "TrustedPeersHelper", "securityd",
-        "cdpd", "secd", "Passwords", "com.apple.sbd", "dataaccessd",
-        "FindMy", "findmydeviced", "fmfd", "searchpartyd", "locationd", "CoreLocationAgent", "findmylocateagent", "findmybeaconingd", "geod",
+        "cdpd", "secd", "Passwords",
         "contactsd", "remindd", "CalendarAgent", "Notes", "cloudphotod", "photolibraryd"};
     if (name) *name = NULL;
     char process[33];
