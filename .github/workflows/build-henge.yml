@@ -32,10 +32,10 @@ env:
 
 jobs:
   build:
-    # macOS 26 arm64 standard runner (Xcode 26.6, iOS 26 SDK): free on public
-    # repos and picked up when the xcode-27 pool is backed up. Table:
+    # macOS 26 Intel standard runner (Xcode 26.6, iOS 26 SDK): the arm64 pools
+    # are capacity-constrained and queue past GitHub's 15-minute limit. Table:
     # https://github.com/actions/runner-images#available-images
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 120
 
     steps:
