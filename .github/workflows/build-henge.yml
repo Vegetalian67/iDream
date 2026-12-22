@@ -32,10 +32,10 @@ env:
 
 jobs:
   build:
-    # Xcode 27 image (arm64, GA since Oct 2026). Plain `xcode-27` is a standard
-    # runner, so it's free on public repos; `xcode-27-xlarge` is a paid larger
-    # runner. Table: https://github.com/actions/runner-images#available-images
-    runs-on: xcode-27
+    # macOS 26 arm64 standard runner (Xcode 26.6, iOS 26 SDK): free on public
+    # repos and picked up when the xcode-27 pool is backed up. Table:
+    # https://github.com/actions/runner-images#available-images
+    runs-on: macos-26
     timeout-minutes: 120
 
     steps:
